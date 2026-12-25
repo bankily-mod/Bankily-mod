@@ -1,0 +1,8 @@
+name = "app-license-api"
+main = "worker.js"
+compatibility_date = "2026-12-25"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "app_licenses"
+database_id = "622dba88-502d-47b8-9886-0f97ed14bed2"
