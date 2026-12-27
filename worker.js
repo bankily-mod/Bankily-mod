@@ -9,7 +9,7 @@ function json(data, status = 200) {
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+      "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
       "access-control-allow-headers": "Content-Type, Authorization"
     }
   });
@@ -61,6 +61,17 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+function isAllowedAppHash(appHash, env) {
+  const raw = env.ALLOWED_APP_HASHES;
+  if (!raw || !raw.trim()) return true;
+  if (typeof appHash !== "string" || !/^[0-9a-fA-F]{16}$/.test(appHash)) {
+    return false;
+  }
+  const normalized = appHash.toLowerCase();
+  const allowed = raw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  return allowed.some(expected => safeEqual(normalized, expected));
+}
+
 function isAdmin(request, env) {
   const expected = env.ADMIN_TOKEN;
   const header = request.headers.get("authorization") || "";
@@ -93,6 +104,9 @@ async function activate(request, env) {
   const key = body.key;
   const deviceId = body.device_id;
 
+  if (!isAllowedAppHash(body.app_hash, env)) {
+    return json({ ok: false, code: "APP_TAMPERED", message: "تم اكتشاف تعديل غير مصرح به في التطبيق." }, 403);
+  }
   if (!validLicenseKey(key)) {
     return json({ ok: false, code: "INVALID_KEY_FORMAT", message: "مفتاح التفعيل يجب أن يتكون من 16 رقماً." }, 400);
   }
@@ -124,7 +138,6 @@ async function activate(request, env) {
       WHERE id = ? AND device_id IS NULL AND status = 'active'
     `).bind(deviceId, now, expiresAt, now, license.id).run();
 
-    // Re-read after the conditional update to safely handle two devices activating simultaneously.
     license = await env.DB.prepare(`
       SELECT id, device_id, created_at, activated_at, expires_at, status, label
       FROM licenses WHERE id = ? LIMIT 1
@@ -168,6 +181,9 @@ async function verify(request, env) {
   const key = body.key;
   const deviceId = body.device_id;
 
+  if (!isAllowedAppHash(body.app_hash, env)) {
+    return json({ ok: false, code: "APP_TAMPERED", message: "تم اكتشاف تعديل غير مصرح به في التطبيق." }, 403);
+  }
   if (!validLicenseKey(key) || !validDeviceId(deviceId)) {
     return json({ ok: false, code: "INVALID_REQUEST", message: "بيانات التحقق غير صالحة." }, 400);
   }
@@ -389,7 +405,7 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": "*",
-          "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+          "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
           "access-control-allow-headers": "Content-Type, Authorization",
           "access-control-max-age": "86400"
         }
@@ -442,7 +458,6 @@ export default {
 
       return json({ ok: false, code: "NOT_FOUND" }, 404);
     } catch (error) {
-      // Do not expose SQL errors, secrets, or internal stack traces to clients.
       return json({
         ok: false,
         code: "INTERNAL_ERROR",
